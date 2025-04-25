@@ -14,6 +14,7 @@ addpath(genpath(myf))
 
 %% How does VFI Toolkit think about this?
 % Ordering of variables: (aprime,a,h,y)
+% Age is also a state variable but does not have to be always included
 % No d variables
 % 1 Endogenous state variable: aprime, a (assets) 
 % 2 Exogenous shock: h (health) and y (productivity). The two shocks are
@@ -32,8 +33,8 @@ Params.Jr   = 21;
 work_age    = (1:1:Params.Jr-1)'; % 1,2,..,Jr-1 where Jr-1 = last working age
 
 % --- Grid sizes to use
-n_d     = 0;        % Decision variables
-n_a     = 301;      % endogenous state: Asset holdings 
+n_d     = 3;        % Decision variables
+n_a     = 601;      % endogenous state: Asset holdings 
 n_z     = [3,7];    % Exogenous state: health (0=unhealthy,1=healthy,2=dead) and productivity y
 N_j     = Params.J; % Number of periods in finite horizon
 
@@ -44,6 +45,8 @@ Params.rho   = 0.975;    % Labor productivity autocorrelation
 Params.sigx  = 0.0289;   % Labor productivity standard deviation
 Params.beta  = 0.98;     % Discount factor
 Params.repl  = 0.35;     % Replacement rate for pensions
+Params.gamma = 1;        % Elasticity of labor supply
+Params.nu_shift = 3.278; % Shifter in disutility of labor
 
 % Deterministic wage profile
 Params.zeta0_e1 = 1.165;
@@ -77,7 +80,7 @@ xlabel('Age, j')
 title('Conditional survival probabilities')
 
 %% Set grids
-d_grid = [];
+d_grid = [0,0.5,1.0]';
 % --- Assets grid
 a_min  = 0;
 a_max  = 100;
@@ -90,8 +93,8 @@ h_grid = [0,1,2]'; % 0=unhealthy, 1=healthy, 2=dead
 % p_00 is the prob that h'=0 given h=0 (remain unhealthy). It is increasing in age
 % p_11 is the prob that h'=1 given h=1 (remain healthy). It is decreasing in age
 
-p_00 = linspace(0.1,0.9,N_j)';
-p_11 = linspace(0.4,0.95,N_j)';
+p_00 = linspace(0.7,0.9,N_j)';
+p_11 = linspace(0.7,0.95,N_j)';
 p_11 = p_11(end:-1:1);
 
 pi_h = zeros(n_z(1),n_z(1),N_j);
@@ -123,8 +126,8 @@ end
 %% Now, create the return function 
 DiscountFactorParamNames={'beta'};
 
-ReturnFn=@(aprime,a,h,y,agej,Jr,kappa_j,r,wp,y_pen,sigma)...
-    Mod_ReturnFn(aprime,a,h,y,agej,Jr,kappa_j,r,wp,y_pen,sigma);
+ReturnFn=@(n,aprime,a,h,y,agej,Jr,kappa_j,r,wp,y_pen,sigma,gamma,nu_shift)...
+    Mod_ReturnFn(n,aprime,a,h,y,agej,Jr,kappa_j,r,wp,y_pen,sigma,gamma,nu_shift);
 
 %% Set options for the toolkit
 vfoptions.verbose    = 1; % Just so we can see feedback on progress
@@ -141,9 +144,9 @@ disp([n_a,n_z(1),n_z(2),N_j])
 
 size(Policy)
 % which is the same as
-disp([length(n_a),n_a,n_z(1),n_z(2),N_j])
+disp([length(n_d)+length(n_a),n_a,n_z(1),n_z(2),N_j])
 
-pol_aprime_ind = squeeze(Policy(1,:,:,:,:));
+pol_aprime_ind = squeeze(Policy(2,:,:,:,:));
 pol_aprime = a_grid(pol_aprime_ind);
 max_aprime = max(pol_aprime,[],'all');
 
@@ -185,20 +188,24 @@ plot(a_grid,mu_a)
 % aprime and a: Endogenous state (tomorrow and today)
 % h: Health state, shock z1
 % y: Labor productiuvity, shock z2
-FnsToEvaluate.assets = @(aprime,a,h,y) a; % a is the current asset holdings
-FnsToEvaluate.income = @(aprime,a,h,y,agej,Jr,kappa_j,wp,y_pen) Mod_IncomeFn(aprime,a,h,y,agej,Jr,kappa_j,wp,y_pen);
+FnsToEvaluate.assets = @(n,aprime,a,h,y) a; % a is the current asset holdings
+FnsToEvaluate.income = @(n,aprime,a,h,y,agej,Jr,kappa_j,wp,y_pen) Mod_IncomeFn(aprime,a,h,y,agej,Jr,kappa_j,wp,y_pen);
+FnsToEvaluate.share_unhealthy = @(n,aprime,a,h,y) (h==0);
+FnsToEvaluate.employment = @(n,aprime,a,h,y) (n>0);
 
 % %--- Conditional restrictions. Must return either 0 or 1
-condres.alive = @(aprime,a,h,y) (h==0 || h==1);
-condres.h0 = @(aprime,a,h,y) (h==0); % unhealthy
-condres.h1 = @(aprime,a,h,y) (h==1); % healthy
-condres.alive = @(aprime,a,h,y) (h==0 || h==1);
-condres.dead  = @(aprime,a,h,y) (h==2);
+condres.alive = @(n,aprime,a,h,y) (h==0 || h==1);
+condres.h0 = @(n,aprime,a,h,y) (h==0); % unhealthy
+condres.h1 = @(n,aprime,a,h,y) (h==1); % healthy
+condres.alive = @(n,aprime,a,h,y) (h==0 || h==1);
+condres.dead  = @(n,aprime,a,h,y) (h==2);
 
 % Add additional field to simoptions
 simoptions.conditionalrestrictions = condres;
 
 %% Calculate the life-cycle profiles
+simoptions.whichstats = zeros(1,7);
+simoptions.whichstats(1) = 1; % we want only the mean
 
 AgeStats=LifeCycleProfiles_FHorz_Case1(StationaryDist,Policy,FnsToEvaluate,Params,[],n_d,n_a,n_z,N_j,d_grid,a_grid,z_grid,simoptions);
 % By default, this includes both the 'grouped' statistics, like
@@ -231,3 +238,76 @@ legend('All','Unhealthy','Healthy','Location','best')
 xlabel('Age')
 title('Average income by age')
 print('income_age','-dpng')
+
+figure
+plot(1:1:N_j,AgeStats.alive.share_unhealthy.Mean)
+xlabel('Age')
+title('Share of unhealthy by age')
+
+figure
+plot(1:1:N_j,AgeStats.alive.employment.Mean)
+xlabel('Age')
+title('Employment rate by age')
+
+%% Manual calculations
+[mu,pol_aprime_ind] = from_gpu_to_cpu(StationaryDist,Policy,n_a,n_z,N_j);
+% Mean assets 
+% --- conditional on (h=0 or h=1)
+% --- conditional on h=0
+% --- conditional on h=1
+
+% Conditional on alive
+%mass_alive_age = mu(a,h,y,age)
+mass_alive_age = zeros(N_j,1);
+for jj=1:N_j
+    mass_alive_age(jj) = sum(mu(:,1:2,:,jj),"all");
+end
+
+pol_aprime_val = a_grid(pol_aprime_ind);
+%                                   % a,h,y,age
+mean_assets_alive = zeros(N_j,1);
+for jj=1:N_j
+    mean_assets_alive(jj) = sum(a_grid.*mu(:,1:2,:,jj),"all");
+end
+mean_assets_alive = mean_assets_alive./mass_alive_age;
+
+figure
+plot(1:1:N_j,mean_assets_alive)
+xlabel('Age')
+title('Average assets by age, ALE')
+
+errr = mean_assets_alive-AgeStats.alive.assets.Mean'
+
+figure
+plot(1:1:N_j,mean_assets_alive)
+hold on
+plot(1:1:N_j,AgeStats.alive.assets.Mean)
+xlabel('Age')
+legend('My calculation','Toolkit')
+title('Average assets by age, ALE')
+
+% Mean assets conditional on healthy, unhealthy
+mean_assets_unhealthy = zeros(N_j,1);
+mean_assets_healthy   = zeros(N_j,1);
+mass_unhealthy_age    = zeros(N_j,1);
+mass_healthy_age    = zeros(N_j,1);
+for jj=1:N_j
+    % h=0 (hence h_c=1) is unhealthy
+    mean_assets_unhealthy(jj) = sum(a_grid.*mu(:,1,:,jj),"all");
+    mass_unhealthy_age(jj) = sum(mu(:,1,:,jj),"all");
+    % h=1 (hence h_c=2) is healthy
+    mean_assets_healthy(jj) = sum(a_grid.*mu(:,2,:,jj),"all");
+    mass_healthy_age(jj) = sum(mu(:,2,:,jj),"all");
+end
+mean_assets_unhealthy = mean_assets_unhealthy./mass_unhealthy_age;
+mean_assets_healthy = mean_assets_healthy./mass_healthy_age;
+
+figure
+plot(1:1:N_j,mean_assets_alive)
+hold on
+plot(1:1:N_j,mean_assets_unhealthy)
+hold on
+plot(1:1:N_j,mean_assets_healthy)
+legend('All','Unhealthy','Healthy','Location','best')
+xlabel('Age')
+title('Average assets by age, ALE')
