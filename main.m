@@ -139,6 +139,13 @@ tic;
 [V, Policy]=ValueFnIter_Case1_FHorz(n_d,n_a,n_z,N_j,d_grid, a_grid, z_grid, pi_z, ReturnFn, Params, DiscountFactorParamNames, [], vfoptions);
 toc
 
+vfoptions.divideandconquer = 1;
+tic;
+[V1_DC, Policy_DC]=ValueFnIter_Case1_FHorz(n_d,n_a,n_z,N_j,d_grid, a_grid, z_grid, pi_z, ReturnFn, Params, DiscountFactorParamNames, [], vfoptions);
+toc
+err_V = max(abs(V-V1_DC),[],"all");
+err_P = max(abs(Policy-Policy_DC),[],"all");
+
 size(V)
 disp([n_a,n_z(1),n_z(2),N_j])
 
