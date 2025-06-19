@@ -318,3 +318,10 @@ plot(1:1:N_j,mean_assets_healthy)
 legend('All','Unhealthy','Healthy','Location','best')
 xlabel('Age')
 title('Average assets by age, ALE')
+
+%% Checks
+% AgeStats.alive.share_unhealthy.Mean
+
+frac_unhealthy_age = mass_unhealthy_age./mass_alive_age;
+
+AgeStats.alive.share_unhealthy.Mean'-frac_unhealthy_age
