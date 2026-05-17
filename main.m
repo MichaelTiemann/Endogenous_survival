@@ -94,17 +94,33 @@ h_grid = [0,1,2]'; % 0=unhealthy, 1=healthy, 2=dead
 % p_11 is the prob that h'=1 given h=1 (remain healthy). It is decreasing in age
 
 p_00 = linspace(0.7,0.9,N_j)';
-p_11 = linspace(0.7,0.95,N_j)';
-p_11 = p_11(end:-1:1);
+p_11 = linspace(0.95,0.7,N_j)';
 
-pi_h = zeros(n_z(1),n_z(1),N_j);
-for jj=1:N_j
-    %         h=0                  h=1                   h=2
-    temp = [sj_h0(jj)*p_00(jj),     sj_h0(jj)*(1-p_00(jj)), 1-sj_h0(jj);
-            sj_h1(jj)*(1-p_11(jj)), sj_h1(jj)*p_11(jj),     1-sj_h1(jj);
-            0,                      0,                      1          ];
-    pi_h(:,:,jj) = temp;
-end
+% Pre-calculate the scalar terms as N_j x 1 vectors; healthy -> (healthy, unhealthy, dead)
+pi_h_00 = sj_h0(:) .* p_00(:);
+pi_h_01 = sj_h0(:) .* (1 - p_00(:));
+pi_h_02 = 1 - sj_h0(:);
+
+% unhealthy -> (healthy, unhealthy, dead)
+pi_h_10 = sj_h1(:) .* (1 - p_11(:));
+pi_h_11 = sj_h1(:) .* p_11(:);
+pi_h_12 = 1 - sj_h1(:);
+
+% alive is not dead (zero percent alive are dead); dead remains dead 100%
+pi_h_22 = 1;
+
+% Initialize and populate the 3x3xN_j matrix
+pi_h = zeros(n_z(1), n_z(1), N_j);
+
+pi_h(1,1,:) = pi_h_00;
+pi_h(1,2,:) = pi_h_01;
+pi_h(1,3,:) = pi_h_02;
+
+pi_h(2,1,:) = pi_h_10;
+pi_h(2,2,:) = pi_h_11;
+pi_h(2,3,:) = pi_h_12;
+
+pi_h(3,3,:) = 1;
 
 % --- Markov shock z to labor productivity
 Tauchen_q = 3.0;
@@ -118,10 +134,14 @@ Params.y_pen = Params.repl*exp(Params.kappa_j(Params.Jr-1)+y_med);
 % --- Combine h and z into single exogenous state z
 z_grid = [h_grid;y_grid];
 
-pi_z = zeros(prod(n_z),prod(n_z),N_j);
-for jj=1:N_j
-    pi_z(:,:,jj) = kron(pi_y,pi_h(:,:,jj));
-end
+% Reshape pi_h to a 2D matrix
+pi_h_mat = reshape(pi_h, [], N_j);
+
+% Perform vectorized kron using matrix multiplication
+pi_z_flat = kron(pi_y(:), ones(1, N_j)) .* kron(ones(size(pi_h_mat,1), 1), pi_h_mat);
+
+% Fold the result back into your 3D array
+pi_z = reshape(pi_z_flat, prod(n_z), prod(n_z), N_j);
 
 %% Now, create the return function 
 DiscountFactorParamNames={'beta'};
@@ -201,7 +221,6 @@ FnsToEvaluate.share_unhealthy = @(n,aprime,a,h,y) (h==0);
 FnsToEvaluate.employment = @(n,aprime,a,h,y) (n>0);
 
 % %--- Conditional restrictions. Must return either 0 or 1
-condres.alive = @(n,aprime,a,h,y) (h==0 || h==1);
 condres.h0 = @(n,aprime,a,h,y) (h==0); % unhealthy
 condres.h1 = @(n,aprime,a,h,y) (h==1); % healthy
 condres.alive = @(n,aprime,a,h,y) (h==0 || h==1);
@@ -293,19 +312,15 @@ xlabel('Age')
 legend('My calculation','Toolkit')
 title('Average assets by age, ALE')
 
+
 % Mean assets conditional on healthy, unhealthy
-mean_assets_unhealthy = zeros(N_j,1);
-mean_assets_healthy   = zeros(N_j,1);
-mass_unhealthy_age    = zeros(N_j,1);
-mass_healthy_age    = zeros(N_j,1);
-for jj=1:N_j
-    % h=0 (hence h_c=1) is unhealthy
-    mean_assets_unhealthy(jj) = sum(a_grid.*mu(:,1,:,jj),"all");
-    mass_unhealthy_age(jj) = sum(mu(:,1,:,jj),"all");
-    % h=1 (hence h_c=2) is healthy
-    mean_assets_healthy(jj) = sum(a_grid.*mu(:,2,:,jj),"all");
-    mass_healthy_age(jj) = sum(mu(:,2,:,jj),"all");
-end
+% h=0 (hence h_c=1) is unhealthy
+mean_assets_unhealthy = squeeze(sum(mu(:, 1, :, :) .* a_grid, 1));
+mass_unhealthy_age = squeeze(sum(mu(:,1,:,:), [1, 3]));
+% h=1 (hence h_c=2) is healthy
+mean_assets_healthy = squeeze(sum(mu(:, 2, :, :) .* a_grid, 1));
+mass_healthy_age = squeeze(sum(mu(:,2,:,:), [1, 3]));
+
 mean_assets_unhealthy = mean_assets_unhealthy./mass_unhealthy_age;
 mean_assets_healthy = mean_assets_healthy./mass_healthy_age;
 
